@@ -8,12 +8,12 @@ use crate::{
     webhook::{WebhookData, WebhookEvent, WebhookEventType, WebhookHeaders},
 };
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
 use hmac::{Hmac, KeyInit, Mac};
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use sha2::Sha256;
 use std::collections::HashMap;
+use time::OffsetDateTime;
 
 /// The header Stripe signs each webhook with.
 pub const STRIPE_SIGNATURE_HEADER: &str = "stripe-signature";
@@ -45,16 +45,17 @@ const MAX_LIST_PAGES: usize = 20;
 pub struct StripeProvider {
     api_key: SecretString,
     webhook_secret: Option<SecretString>,
-    webhook_tolerance: Option<chrono::Duration>,
+    webhook_tolerance: Option<std::time::Duration>,
     client: ProviderClient,
 }
 
 /// How a malformed gateway timestamp is handled.
 ///
-/// `chrono`'s `timestamp_opt` returns `LocalResult::None` for a seconds value
-/// outside the representable range, and `.unwrap()` on that **panics** — inside
-/// a payment path, on a value the gateway (or a webhook sender) controls. Every
-/// projection in this file therefore uses `.single()` and falls back to "now".
+/// `OffsetDateTime::from_unix_timestamp` returns an error for a seconds value
+/// outside the representable range, and unwrapping that would **panic** —
+/// inside a payment path, on a value the gateway (or a webhook sender)
+/// controls. Every projection in this file therefore goes through
+/// [`from_unix`] and falls back to "now".
 ///
 /// Falling back rather than propagating is deliberate and matches Braintree,
 /// which treats an absent `created_at` the same way: the timestamp is metadata
@@ -62,8 +63,14 @@ pub struct StripeProvider {
 /// its `created` field was unrepresentable would turn a cosmetic problem into a
 /// lost transaction. The amount, currency and status — the fields that decide
 /// what happened to the money — are parsed strictly.
-fn timestamp_or_now(secs: i64) -> chrono::DateTime<Utc> {
-    Utc.timestamp_opt(secs, 0).single().unwrap_or_else(Utc::now)
+fn timestamp_or_now(secs: i64) -> OffsetDateTime {
+    from_unix(secs).unwrap_or_else(OffsetDateTime::now_utc)
+}
+
+/// A Unix timestamp (seconds) as a UTC instant, or `None` when it is outside
+/// the representable range.
+fn from_unix(secs: i64) -> Option<OffsetDateTime> {
+    OffsetDateTime::from_unix_timestamp(secs).ok()
 }
 
 impl StripeProvider {
@@ -82,7 +89,7 @@ impl StripeProvider {
             client: ProviderClient::new("https://api.stripe.com/v1", &api_key)?,
             api_key: SecretString::new(api_key.into()),
             webhook_secret: None,
-            webhook_tolerance: Some(chrono::Duration::minutes(5)),
+            webhook_tolerance: Some(std::time::Duration::from_secs(5 * 60)),
         })
     }
 
@@ -116,7 +123,7 @@ impl StripeProvider {
     /// To turn the check off entirely you must say so explicitly with
     /// [`without_webhook_tolerance`](Self::without_webhook_tolerance); this
     /// method can no longer disable replay protection by accident.
-    pub fn with_webhook_tolerance(mut self, tolerance: chrono::Duration) -> Self {
+    pub fn with_webhook_tolerance(mut self, tolerance: std::time::Duration) -> Self {
         self.webhook_tolerance = Some(tolerance);
         self
     }
@@ -769,8 +776,12 @@ impl PaymentProvider for StripeProvider {
             let signed_at: i64 = timestamp
                 .parse()
                 .map_err(|_| PaymentError::InvalidWebhookSignature)?;
-            let age = Utc::now().timestamp() - signed_at;
-            if age.abs() > tolerance.num_seconds() {
+            // Saturating: `signed_at` is attacker-controlled, and a plain
+            // subtraction overflows (panics in debug) for e.g. `t=i64::MIN`.
+            let age = OffsetDateTime::now_utc()
+                .unix_timestamp()
+                .saturating_sub(signed_at);
+            if age.unsigned_abs() > tolerance.as_secs() {
                 return Err(PaymentError::InvalidWebhookSignature);
             }
         }
@@ -1062,17 +1073,15 @@ impl From<StripeSubscription> for Subscription {
                 "paused" => SubscriptionStatus::Paused,
                 _ => SubscriptionStatus::Active,
             },
-            current_period_start: Utc.timestamp_opt(ss.current_period_start, 0).single(),
-            current_period_end: Utc.timestamp_opt(ss.current_period_end, 0).single(),
-            trial_end: ss.trial_end.and_then(|t| Utc.timestamp_opt(t, 0).single()),
+            current_period_start: from_unix(ss.current_period_start),
+            current_period_end: from_unix(ss.current_period_end),
+            trial_end: ss.trial_end.and_then(from_unix),
             cancel_at_period_end: ss.cancel_at_period_end,
-            canceled_at: ss
-                .canceled_at
-                .and_then(|t| Utc.timestamp_opt(t, 0).single()),
+            canceled_at: ss.canceled_at.and_then(from_unix),
             price_id,
             quantity,
             metadata: ss.metadata,
-            created_at: Utc.timestamp_opt(ss.created, 0).single(),
+            created_at: from_unix(ss.created),
         }
     }
 }
@@ -1141,8 +1150,8 @@ fn charge_from_intent(
         metadata,
         created_at: intent
             .created
-            .and_then(|t| Utc.timestamp_opt(t, 0).single())
-            .unwrap_or_else(Utc::now),
+            .and_then(from_unix)
+            .unwrap_or_else(OffsetDateTime::now_utc),
         captured: intent.amount_received.unwrap_or(0) > 0,
         refunded: false,
         disputed: false,
@@ -1367,7 +1376,7 @@ mod tests {
         let secret = "whsec_test";
         let provider = provider().with_webhook_secret(secret);
         let payload = br#"{"id":"evt_1"}"#;
-        let timestamp = Utc::now().timestamp();
+        let timestamp = OffsetDateTime::now_utc().unix_timestamp();
 
         let mut signed = Vec::new();
         signed.extend_from_slice(timestamp.to_string().as_bytes());
@@ -1390,7 +1399,7 @@ mod tests {
         let secret = "whsec_test";
         let provider = provider().with_webhook_secret(secret);
         // Well outside the default five-minute tolerance.
-        let timestamp = Utc::now().timestamp() - 3600;
+        let timestamp = OffsetDateTime::now_utc().unix_timestamp() - 3600;
 
         let payload = br#"{"id":"evt_1"}"#;
         let mut signed = Vec::new();
@@ -1424,7 +1433,7 @@ mod tests {
         let provider = provider()
             .with_webhook_secret(secret)
             .without_webhook_tolerance();
-        let timestamp = Utc::now().timestamp() - 86_400;
+        let timestamp = OffsetDateTime::now_utc().unix_timestamp() - 86_400;
 
         let payload = br#"{"id":"evt_1"}"#;
         let mut signed = Vec::new();
@@ -1441,25 +1450,46 @@ mod tests {
         provider.verify_webhook(payload, &headers).await.unwrap();
     }
 
+    #[tokio::test]
+    async fn an_extreme_signed_timestamp_is_rejected_without_overflow() {
+        // `now - i64::MIN` overflowed (a panic in debug builds) before the age
+        // computation saturated; the header is attacker-controlled.
+        let provider = provider().with_webhook_secret("whsec_test");
+        for t in [i64::MIN, i64::MAX] {
+            let headers = WebhookHeaders::single(STRIPE_SIGNATURE_HEADER, format!("t={t},v1=aa"));
+            let err = provider.verify_webhook(b"{}", &headers).await.unwrap_err();
+            assert!(
+                matches!(err, PaymentError::InvalidWebhookSignature),
+                "got {err:?}"
+            );
+        }
+    }
+
     #[test]
     fn with_webhook_tolerance_takes_a_duration() {
-        let p = provider().with_webhook_tolerance(chrono::Duration::minutes(1));
-        assert_eq!(p.webhook_tolerance, Some(chrono::Duration::minutes(1)));
+        let p = provider().with_webhook_tolerance(std::time::Duration::from_secs(60));
+        assert_eq!(
+            p.webhook_tolerance,
+            Some(std::time::Duration::from_secs(60))
+        );
     }
 
     // ---- out-of-range gateway timestamps must not panic ----
 
     #[test]
     fn an_out_of_range_timestamp_does_not_panic() {
-        // `Utc.timestamp_opt(i64::MAX, 0)` is LocalResult::None, and `.unwrap()`
-        // on that panics — which used to take out the caller's task from inside
+        // `OffsetDateTime::from_unix_timestamp(i64::MAX)` is an error, and
+        // unwrapping it panics — which used to take out the caller's task from inside
         // a payment path, on a value the gateway controls.
         for secs in [i64::MAX, i64::MIN, 253_402_300_800_000] {
             let stamped = timestamp_or_now(secs);
-            assert!(stamped.timestamp().abs() < 253_402_300_800);
+            assert!(stamped.unix_timestamp().abs() < 253_402_300_800);
         }
         // A representable timestamp is still reported faithfully.
-        assert_eq!(timestamp_or_now(1_700_000_000).timestamp(), 1_700_000_000);
+        assert_eq!(
+            timestamp_or_now(1_700_000_000).unix_timestamp(),
+            1_700_000_000
+        );
     }
 
     #[test]

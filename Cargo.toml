@@ -22,7 +22,7 @@ serde_json = { version = "1.0", features = ["raw_value"] }
 async-trait = "0.1"
 thiserror = "2.0"
 uuid = { version = "1.26", features = ["v4", "serde"] }
-chrono = { version = "0.4", features = ["serde"] }
+time = { version = "0.3.47", features = ["serde", "formatting", "parsing", "macros"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "form"] }
 url = "2.5"
 # Crypto/encoding deps are provider-specific: Stripe and Braintree sign webhooks

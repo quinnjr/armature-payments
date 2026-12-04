@@ -1,8 +1,8 @@
 //! Webhook handling for payment events
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use time::OffsetDateTime;
 
 /// The request headers that accompany an inbound webhook.
 ///
@@ -117,7 +117,8 @@ pub struct WebhookEvent {
     /// Event type
     pub event_type: WebhookEventType,
     /// Timestamp
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "crate::rfc3339")]
+    pub created_at: OffsetDateTime,
     /// Event data
     pub data: WebhookData,
     /// Provider
@@ -692,7 +693,7 @@ mod tests {
         let event = |event_type| WebhookEvent {
             id: "evt_1".into(),
             event_type,
-            created_at: Utc::now(),
+            created_at: OffsetDateTime::now_utc(),
             data: WebhookData::Generic(serde_json::Value::Null),
             provider: "stripe".into(),
             livemode: false,
@@ -725,5 +726,13 @@ mod tests {
         assert!(!WebhookEventType::ChargeSucceeded.is_subscription_event());
         assert!(WebhookEventType::SubscriptionCreated.is_subscription_event());
         assert!(WebhookEventType::InvoicePaid.is_invoice_event());
+    }
+
+    #[test]
+    fn webhook_event_wire_format_is_unchanged() {
+        // Byte-for-byte what the chrono-based versions serialized.
+        let json = r#"{"id":"evt_1","event_type":"charge_succeeded","created_at":"2026-01-02T03:04:05.120Z","data":{"foo":"bar"},"provider":"stripe","livemode":false}"#;
+        let event: WebhookEvent = serde_json::from_str(json).unwrap();
+        assert_eq!(serde_json::to_string(&event).unwrap(), json);
     }
 }

@@ -1,9 +1,9 @@
 //! Payment types and data structures
 
 use crate::money::Money;
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use time::OffsetDateTime;
 
 /// Charge/Payment request
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -129,7 +129,8 @@ pub struct Charge {
     /// Metadata
     pub metadata: HashMap<String, String>,
     /// Created timestamp
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "crate::rfc3339")]
+    pub created_at: OffsetDateTime,
     /// Is captured
     pub captured: bool,
     /// Is refunded
@@ -228,7 +229,8 @@ pub struct Refund {
     /// Reason
     pub reason: Option<RefundReason>,
     /// Created timestamp
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "crate::rfc3339")]
+    pub created_at: OffsetDateTime,
 }
 
 /// Refund status
@@ -320,7 +322,8 @@ pub struct Customer {
     /// Metadata
     pub metadata: HashMap<String, String>,
     /// Created timestamp
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "crate::rfc3339")]
+    pub created_at: OffsetDateTime,
 }
 
 /// Address
@@ -431,7 +434,8 @@ pub struct PaymentMethod {
     /// Billing details
     pub billing_details: Option<BillingDetails>,
     /// Created timestamp
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "crate::rfc3339")]
+    pub created_at: OffsetDateTime,
 }
 
 /// Card info (masked)
@@ -519,15 +523,19 @@ pub struct Subscription {
     /// Status
     pub status: SubscriptionStatus,
     /// Current billing period start, when the provider reports one.
-    pub current_period_start: Option<DateTime<Utc>>,
+    #[serde(default, with = "crate::rfc3339::option")]
+    pub current_period_start: Option<OffsetDateTime>,
     /// Current billing period end, when the provider reports one.
-    pub current_period_end: Option<DateTime<Utc>>,
+    #[serde(default, with = "crate::rfc3339::option")]
+    pub current_period_end: Option<OffsetDateTime>,
     /// Trial end (if in trial)
-    pub trial_end: Option<DateTime<Utc>>,
+    #[serde(default, with = "crate::rfc3339::option")]
+    pub trial_end: Option<OffsetDateTime>,
     /// Cancel at period end
     pub cancel_at_period_end: bool,
     /// Canceled at
-    pub canceled_at: Option<DateTime<Utc>>,
+    #[serde(default, with = "crate::rfc3339::option")]
+    pub canceled_at: Option<OffsetDateTime>,
     /// Price ID
     pub price_id: String,
     /// Quantity
@@ -535,7 +543,8 @@ pub struct Subscription {
     /// Metadata
     pub metadata: HashMap<String, String>,
     /// Created timestamp, when the provider reports one.
-    pub created_at: Option<DateTime<Utc>>,
+    #[serde(default, with = "crate::rfc3339::option")]
+    pub created_at: Option<OffsetDateTime>,
 }
 
 /// Subscription status
@@ -588,9 +597,11 @@ pub struct Invoice {
     /// Hosted invoice URL
     pub hosted_url: Option<String>,
     /// Created timestamp
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "crate::rfc3339")]
+    pub created_at: OffsetDateTime,
     /// Due date
-    pub due_date: Option<DateTime<Utc>>,
+    #[serde(default, with = "crate::rfc3339::option")]
+    pub due_date: Option<OffsetDateTime>,
 }
 
 /// Invoice status
@@ -625,5 +636,84 @@ mod tests {
         assert!(SubscriptionStatus::Trialing.is_active());
         assert!(!SubscriptionStatus::Canceled.is_active());
         assert!(SubscriptionStatus::PastDue.needs_attention());
+    }
+
+    // ---- serde wire format (unchanged by the chrono -> time switch) ----
+    //
+    // Each literal below is byte-for-byte what the chrono-based versions
+    // serialized: RFC 3339 in UTC, `Z`, a 0/3/6/9-digit fraction, and `null`
+    // for an absent optional timestamp. Deserializing it and serializing again
+    // must give the same bytes back.
+
+    fn assert_round_trips<T: Serialize + for<'de> Deserialize<'de>>(json: &str) {
+        let value: T = serde_json::from_str(json).expect("chrono-era JSON deserializes");
+        assert_eq!(serde_json::to_string(&value).unwrap(), json);
+    }
+
+    #[test]
+    fn charge_wire_format_is_unchanged() {
+        assert_round_trips::<Charge>(
+            r#"{"id":"ch_1","amount":{"amount":2999,"currency":"usd"},"amount_refunded":{"amount":0,"currency":"usd"},"status":"succeeded","customer_id":null,"payment_method":null,"description":null,"receipt_url":null,"failure_reason":null,"metadata":{},"created_at":"2026-01-02T03:04:05.120Z","captured":true,"refunded":false,"disputed":false}"#,
+        );
+    }
+
+    #[test]
+    fn refund_wire_format_is_unchanged() {
+        assert_round_trips::<Refund>(
+            r#"{"id":"re_1","charge_id":"ch_1","amount":{"amount":500,"currency":"usd"},"status":"pending","reason":null,"created_at":"2026-01-02T03:04:05Z"}"#,
+        );
+    }
+
+    #[test]
+    fn customer_wire_format_is_unchanged() {
+        assert_round_trips::<Customer>(
+            r#"{"id":"cus_1","email":null,"name":null,"phone":null,"description":null,"default_payment_method":null,"address":null,"metadata":{},"created_at":"2026-01-02T03:04:05.123400Z"}"#,
+        );
+    }
+
+    #[test]
+    fn payment_method_wire_format_is_unchanged() {
+        assert_round_trips::<PaymentMethod>(
+            r#"{"id":"pm_1","method_type":"card","customer_id":null,"card":null,"billing_details":null,"created_at":"2026-01-02T03:04:05.000000001Z"}"#,
+        );
+    }
+
+    #[test]
+    fn subscription_wire_format_is_unchanged() {
+        assert_round_trips::<Subscription>(
+            r#"{"id":"sub_1","customer_id":"cus_1","status":"active","current_period_start":"2026-01-01T00:00:00Z","current_period_end":"2026-02-01T00:00:00.500Z","trial_end":null,"cancel_at_period_end":false,"canceled_at":null,"price_id":"price_1","quantity":1,"metadata":{},"created_at":null}"#,
+        );
+    }
+
+    #[test]
+    fn subscription_accepts_missing_optional_timestamps() {
+        // The chrono-era derive treated an absent `Option` field as `None`.
+        let sub: Subscription = serde_json::from_str(
+            r#"{"id":"sub_1","customer_id":null,"status":"active","cancel_at_period_end":false,"price_id":"p","quantity":1,"metadata":{}}"#,
+        )
+        .unwrap();
+        assert!(sub.current_period_start.is_none());
+        assert!(sub.created_at.is_none());
+    }
+
+    #[test]
+    fn timestamps_with_an_offset_are_normalised_to_utc() {
+        let refund: Refund = serde_json::from_str(
+            r#"{"id":"re_1","charge_id":"ch_1","amount":{"amount":500,"currency":"usd"},"status":"pending","reason":null,"created_at":"2026-01-02T05:04:05+02:00"}"#,
+        )
+        .unwrap();
+        assert_eq!(refund.created_at.offset(), time::UtcOffset::UTC);
+        assert!(
+            serde_json::to_string(&refund)
+                .unwrap()
+                .contains(r#""created_at":"2026-01-02T03:04:05Z""#)
+        );
+    }
+
+    #[test]
+    fn invoice_wire_format_is_unchanged() {
+        assert_round_trips::<Invoice>(
+            r#"{"id":"in_1","customer_id":"cus_1","subscription_id":null,"status":"open","total":{"amount":100,"currency":"usd"},"amount_paid":{"amount":0,"currency":"usd"},"amount_due":{"amount":100,"currency":"usd"},"number":null,"pdf_url":null,"hosted_url":null,"created_at":"2026-01-02T03:04:05Z","due_date":"2026-01-16T00:00:00Z"}"#,
+        );
     }
 }

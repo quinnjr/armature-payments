@@ -230,10 +230,10 @@ async fn subscription_reads_price_and_quantity_from_items() {
     assert_eq!(sub.quantity, 7);
     assert_eq!(sub.customer_id.as_deref(), Some("cus_1"));
     assert_eq!(
-        sub.current_period_start.map(|d| d.timestamp()),
+        sub.current_period_start.map(|d| d.unix_timestamp()),
         Some(1750000000)
     );
-    assert_eq!(sub.created_at.map(|d| d.timestamp()), Some(1749000000));
+    assert_eq!(sub.created_at.map(|d| d.unix_timestamp()), Some(1749000000));
 }
 
 #[tokio::test]
