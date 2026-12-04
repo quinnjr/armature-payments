@@ -9,8 +9,11 @@ Earlier changes are recorded in the workspace [`CHANGELOG.md`](../CHANGELOG.md).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-04
+
 ### Changed
 
+- Requires `armature-log` 0.4.
 - **Breaking:** replaced `chrono` with `time` 0.3 (`chrono` is unmaintained, RUSTSEC-2026-0543). Public API changes (every `chrono::DateTime<Utc>` became `time::OffsetDateTime`, always UTC):
   - `Charge::created_at`, `Refund::created_at`, `Customer::created_at`, `PaymentMethod::created_at`, `Invoice::created_at`, `WebhookEvent::created_at`: `DateTime<Utc>` → `OffsetDateTime`.
   - `Subscription::{current_period_start, current_period_end, trial_end, canceled_at, created_at}` and `Invoice::due_date`: `Option<DateTime<Utc>>` → `Option<OffsetDateTime>`.
