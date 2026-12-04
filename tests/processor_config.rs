@@ -11,10 +11,10 @@ use armature_payments::{
     RefundStatus, Subscription, UpdateCustomerRequest, WebhookEvent, WebhookHeaders,
 };
 use async_trait::async_trait;
-use chrono::Utc;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
+use time::OffsetDateTime;
 
 /// A provider that fails a scripted number of times before succeeding, and
 /// records the idempotency key it saw on each attempt.
@@ -58,24 +58,13 @@ impl ScriptedProvider {
 
     fn next_result(&self) -> PaymentResult<()> {
         self.attempts.fetch_add(1, Ordering::SeqCst);
-        // Decrement while positive; fail this attempt if it was. (A plain
-        // compare-exchange loop: `fetch_update` is deprecated on current
-        // toolchains and its replacement is newer than the MSRV.)
-        let mut remaining = self.failures_remaining.load(Ordering::SeqCst);
-        let fail = loop {
-            if remaining == 0 {
-                break false;
-            }
-            match self.failures_remaining.compare_exchange(
-                remaining,
-                remaining - 1,
-                Ordering::SeqCst,
-                Ordering::SeqCst,
-            ) {
-                Ok(_) => break true,
-                Err(current) => remaining = current,
-            }
-        };
+        // Decrement while positive; fail this attempt if it was.
+        let fail = self
+            .failures_remaining
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |remaining| {
+                remaining.checked_sub(1)
+            })
+            .is_ok();
         if fail {
             return Err((self.error)());
         }
@@ -95,7 +84,7 @@ fn stub_charge() -> Charge {
         receipt_url: None,
         failure_reason: None,
         metadata: HashMap::new(),
-        created_at: Utc::now(),
+        created_at: OffsetDateTime::now_utc(),
         captured: true,
         refunded: false,
         disputed: false,
@@ -129,7 +118,7 @@ impl PaymentProvider for ScriptedProvider {
             amount: Money::usd(1000),
             status: RefundStatus::Succeeded,
             reason: None,
-            created_at: Utc::now(),
+            created_at: OffsetDateTime::now_utc(),
         })
     }
 

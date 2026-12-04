@@ -1,8 +1,8 @@
 [package]
 name = "armature-payments"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
-rust-version = "1.94.1"
+rust-version = "1.100"
 authors = ["Joseph Quinn <quinn.josephr@proton.me>"]
 license = "Apache-2.0"
 repository = "https://github.com/quinnjr/armature-payments"
@@ -15,14 +15,14 @@ categories = ["web-programming", "api-bindings"]
 # NOTE: `armature-core` was declared here but referenced nowhere in `src/` or
 # `tests/`; it has been removed rather than left to pull ~140 transitive crates
 # into every build of this crate.
-armature-log = { version = "0.3" }
+armature-log = { version = "0.4" }
 tokio = { version = "1.53", features = ["rt-multi-thread", "sync", "time"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["raw_value"] }
 async-trait = "0.1"
 thiserror = "2.0"
 uuid = { version = "1.26", features = ["v4", "serde"] }
-chrono = { version = "0.4", features = ["serde"] }
+time = { version = "0.3.47", features = ["serde", "formatting", "parsing", "macros"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "form"] }
 url = "2.5"
 # Crypto/encoding deps are provider-specific: Stripe and Braintree sign webhooks

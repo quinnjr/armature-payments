@@ -271,18 +271,18 @@ async fn subscription_reports_paypals_real_billing_period() {
     assert_eq!(sub.quantity, 3);
     assert_eq!(sub.customer_id.as_deref(), Some("PAYER123"));
     assert_eq!(
-        sub.current_period_start.map(|d| d.to_rfc3339()),
-        Some("2026-07-05T10:00:00+00:00".to_string()),
+        sub.current_period_start.map(rfc3339),
+        Some("2026-07-05T10:00:00Z".to_string()),
         "the period start must come from last_payment.time"
     );
     assert_eq!(
-        sub.current_period_end.map(|d| d.to_rfc3339()),
-        Some("2026-08-05T10:00:00+00:00".to_string()),
+        sub.current_period_end.map(rfc3339),
+        Some("2026-08-05T10:00:00Z".to_string()),
         "the period end must come from billing_info.next_billing_time"
     );
     assert_eq!(
-        sub.created_at.map(|d| d.to_rfc3339()),
-        Some("2026-01-05T10:00:00+00:00".to_string())
+        sub.created_at.map(rfc3339),
+        Some("2026-01-05T10:00:00Z".to_string())
     );
 }
 
@@ -529,4 +529,10 @@ async fn cancel_subscription_immediate_still_cancels() {
         .expect("an immediate cancellation is supported");
     assert_eq!(sub.status, SubscriptionStatus::Canceled);
     server.assert_received("POST", "/v1/billing/subscriptions/I-SUB1/cancel");
+}
+
+/// RFC 3339 rendering of a timestamp, for comparing against literals.
+fn rfc3339(t: time::OffsetDateTime) -> String {
+    t.format(&time::format_description::well_known::Rfc3339)
+        .expect("a 2026 timestamp is representable in RFC 3339")
 }
