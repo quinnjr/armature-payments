@@ -7,6 +7,7 @@ pub mod types;
 pub mod webhook;
 
 pub mod providers;
+mod rfc3339;
 
 pub use error::*;
 pub use money::*;

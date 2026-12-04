@@ -1,5 +1,12 @@
 //! Payment provider trait and common functionality
 
+// The shared HTTP client plumbing below is only called by the built-in
+// providers; with every provider feature off it is legitimately unused.
+#![cfg_attr(
+    not(any(feature = "stripe", feature = "paypal", feature = "braintree")),
+    allow(dead_code)
+)]
+
 use crate::{
     error::{PaymentError, PaymentResult},
     types::*,

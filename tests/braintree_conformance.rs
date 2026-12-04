@@ -254,16 +254,16 @@ async fn subscription_reports_braintrees_real_billing_period() {
     assert_eq!(sub.price_id, "plan_pro");
     assert_eq!(sub.quantity, 4);
     assert_eq!(
-        sub.current_period_start.map(|d| d.date_naive().to_string()),
+        sub.current_period_start.map(|d| d.date().to_string()),
         Some("2026-07-01".to_string())
     );
     assert_eq!(
-        sub.current_period_end.map(|d| d.date_naive().to_string()),
+        sub.current_period_end.map(|d| d.date().to_string()),
         Some("2026-07-31".to_string())
     );
     assert_eq!(
-        sub.created_at.map(|d| d.to_rfc3339()),
-        Some("2026-01-01T09:00:00+00:00".to_string())
+        sub.created_at.map(rfc3339),
+        Some("2026-01-01T09:00:00Z".to_string())
     );
 }
 
@@ -744,4 +744,10 @@ async fn a_well_formed_transaction_amount_is_exact() {
     assert_eq!(charge.amount, Money::eur(29));
     assert_eq!(charge.amount.currency, Currency::EUR);
     assert_eq!(charge.status, ChargeStatus::Succeeded);
+}
+
+/// RFC 3339 rendering of a timestamp, for comparing against literals.
+fn rfc3339(t: time::OffsetDateTime) -> String {
+    t.format(&time::format_description::well_known::Rfc3339)
+        .expect("a 2026 timestamp is representable in RFC 3339")
 }

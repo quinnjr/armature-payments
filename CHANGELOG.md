@@ -11,7 +11,19 @@ Earlier changes are recorded in the workspace [`CHANGELOG.md`](../CHANGELOG.md).
 
 ### Changed
 
+- **Breaking:** replaced `chrono` with `time` 0.3 (`chrono` is unmaintained, RUSTSEC-2026-0543). Public API changes (every `chrono::DateTime<Utc>` became `time::OffsetDateTime`, always UTC):
+  - `Charge::created_at`, `Refund::created_at`, `Customer::created_at`, `PaymentMethod::created_at`, `Invoice::created_at`, `WebhookEvent::created_at`: `DateTime<Utc>` → `OffsetDateTime`.
+  - `Subscription::{current_period_start, current_period_end, trial_end, canceled_at, created_at}` and `Invoice::due_date`: `Option<DateTime<Utc>>` → `Option<OffsetDateTime>`.
+  - `StripeProvider::with_webhook_tolerance(chrono::Duration)` → `with_webhook_tolerance(std::time::Duration)`.
+
+  The serde wire format is unchanged: timestamps are still written byte-for-byte as chrono wrote them (RFC 3339 in UTC with a `Z` suffix and a 0/3/6/9-digit fraction, `null` for an absent optional one), any RFC 3339 value is accepted on input and normalized to UTC, and a missing optional timestamp still deserializes as `None`. To migrate, add `time = "0.3"` to your `Cargo.toml`, replace `chrono::DateTime<Utc>` with `time::OffsetDateTime`, `Utc::now()` with `OffsetDateTime::now_utc()`, `.timestamp()` with `.unix_timestamp()`, and pass the webhook tolerance as a `std::time::Duration` (e.g. `Duration::from_secs(300)`).
+
 - Raised the MSRV to Rust 1.100 (`rust-version = "1.100"`); the CI MSRV job now checks on 1.100.0.
+
+### Fixed
+
+- Stripe webhook verification no longer overflows (a panic in debug builds) on an extreme signed timestamp such as `t=-9223372036854775808`; the age check saturates and the webhook is rejected.
+- A PayPal token response with an absurd `expires_in` (e.g. `u64::MAX`) no longer overflows when computing the token's expiry; the expiry saturates.
 
 ## [0.4.0] - 2026-10-17
 

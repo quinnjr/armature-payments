@@ -9,7 +9,6 @@ use crate::{
 };
 use async_trait::async_trait;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use chrono::Utc;
 use hmac::{Hmac, KeyInit, Mac};
 use reqwest::Client;
 use secrecy::{ExposeSecret, SecretString};
@@ -17,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
 use std::collections::HashMap;
+use time::OffsetDateTime;
 
 /// The field Braintree signs each webhook with. Braintree posts it as a form
 /// parameter alongside `bt_payload`; pass it under this name.
@@ -315,9 +315,9 @@ impl PaymentProvider for BraintreeProvider {
             receipt_url: None,
             failure_reason: txn.processor_response_text,
             metadata: request.metadata,
-            // Braintree reports the real creation time; inventing `Utc::now()`
+            // Braintree reports the real creation time; inventing "now"
             // put a wrong timestamp on every charge.
-            created_at: txn.created_at.unwrap_or_else(Utc::now),
+            created_at: txn.created_at.unwrap_or_else(OffsetDateTime::now_utc),
             captured: txn.status == "settled" || txn.status == "settling",
             refunded: false,
             disputed: false,
@@ -371,7 +371,7 @@ impl PaymentProvider for BraintreeProvider {
             receipt_url: None,
             failure_reason: txn.processor_response_text,
             metadata: HashMap::new(),
-            created_at: txn.created_at.unwrap_or_else(Utc::now),
+            created_at: txn.created_at.unwrap_or_else(OffsetDateTime::now_utc),
             captured: txn.status == "settled" || txn.status == "settling",
             refunded: false,
             disputed: false,
@@ -412,7 +412,7 @@ impl PaymentProvider for BraintreeProvider {
             amount,
             status: transaction_refund_status(&txn.status),
             reason: request.reason,
-            created_at: txn.created_at.unwrap_or_else(Utc::now),
+            created_at: txn.created_at.unwrap_or_else(OffsetDateTime::now_utc),
         })
     }
 
@@ -581,7 +581,7 @@ impl PaymentProvider for BraintreeProvider {
                 funding: CardFunding::Unknown,
             }),
             billing_details: None,
-            created_at: pm.created_at.unwrap_or_else(Utc::now),
+            created_at: pm.created_at.unwrap_or_else(OffsetDateTime::now_utc),
         })
     }
 
@@ -625,7 +625,7 @@ impl PaymentProvider for BraintreeProvider {
             customer_id: pm.customer_id,
             card: None,
             billing_details: None,
-            created_at: pm.created_at.unwrap_or_else(Utc::now),
+            created_at: pm.created_at.unwrap_or_else(OffsetDateTime::now_utc),
         })
     }
 
@@ -656,7 +656,7 @@ impl PaymentProvider for BraintreeProvider {
             // creation time to report. `PaymentMethod::created_at` is not an
             // `Option`, so "now" is the only representable value; treat this
             // field as meaningless on a detached method.
-            created_at: Utc::now(),
+            created_at: OffsetDateTime::now_utc(),
         })
     }
 
@@ -704,7 +704,7 @@ impl PaymentProvider for BraintreeProvider {
                     funding: CardFunding::Unknown,
                 }),
                 billing_details: None,
-                created_at: card.created_at.unwrap_or_else(Utc::now),
+                created_at: card.created_at.unwrap_or_else(OffsetDateTime::now_utc),
             })
             .collect();
 
@@ -717,7 +717,7 @@ impl PaymentProvider for BraintreeProvider {
                 email: Some(email),
                 ..Default::default()
             }),
-            created_at: acct.created_at.unwrap_or_else(Utc::now),
+            created_at: acct.created_at.unwrap_or_else(OffsetDateTime::now_utc),
         }));
 
         Ok(methods)
@@ -939,7 +939,9 @@ impl PaymentProvider for BraintreeProvider {
             // notifications stay distinct.
             id: format!("bt_{}", hex::encode(Sha256::digest(&compact))),
             // Braintree's real timestamp, not "now".
-            created_at: notification.timestamp.unwrap_or_else(Utc::now),
+            created_at: notification
+                .timestamp
+                .unwrap_or_else(OffsetDateTime::now_utc),
             // Interpret the subject according to the event type rather than
             // always emitting `Generic`. Braintree's XML-derived shapes rarely
             // match the (Stripe-modeled) typed variants, so in practice this
@@ -1005,9 +1007,9 @@ struct BraintreeTransaction {
     #[serde(default, alias = "processorResponseText")]
     processor_response_text: Option<String>,
     /// Braintree reports the real creation time; charges used to be stamped
-    /// with `Utc::now()` at parse time instead.
-    #[serde(default, alias = "createdAt")]
-    created_at: Option<chrono::DateTime<Utc>>,
+    /// with the current time at parse time instead.
+    #[serde(default, alias = "createdAt", with = "crate::rfc3339::option")]
+    created_at: Option<OffsetDateTime>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1051,8 +1053,8 @@ struct BraintreeCustomer {
     credit_cards: Vec<BraintreeCreditCard>,
     #[serde(default, alias = "paypalAccounts")]
     paypal_accounts: Vec<BraintreePayPalAccount>,
-    #[serde(default, alias = "createdAt")]
-    created_at: Option<chrono::DateTime<Utc>>,
+    #[serde(default, alias = "createdAt", with = "crate::rfc3339::option")]
+    created_at: Option<OffsetDateTime>,
 }
 
 impl BraintreeCustomer {
@@ -1076,7 +1078,7 @@ impl BraintreeCustomer {
             default_payment_method: None,
             address: None,
             metadata,
-            created_at: self.created_at.unwrap_or_else(Utc::now),
+            created_at: self.created_at.unwrap_or_else(OffsetDateTime::now_utc),
         }
     }
 }
@@ -1092,8 +1094,8 @@ struct BraintreeCreditCard {
     expiration_month: Option<String>,
     #[serde(default, alias = "expirationYear")]
     expiration_year: Option<String>,
-    #[serde(default, alias = "createdAt")]
-    created_at: Option<chrono::DateTime<Utc>>,
+    #[serde(default, alias = "createdAt", with = "crate::rfc3339::option")]
+    created_at: Option<OffsetDateTime>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1101,8 +1103,8 @@ struct BraintreePayPalAccount {
     token: String,
     #[serde(default)]
     email: Option<String>,
-    #[serde(default, alias = "createdAt")]
-    created_at: Option<chrono::DateTime<Utc>>,
+    #[serde(default, alias = "createdAt", with = "crate::rfc3339::option")]
+    created_at: Option<OffsetDateTime>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1142,8 +1144,8 @@ struct BraintreePaymentMethod {
     expiration_month: Option<u32>,
     #[serde(default, alias = "expirationYear")]
     expiration_year: Option<u32>,
-    #[serde(default, alias = "createdAt")]
-    created_at: Option<chrono::DateTime<Utc>>,
+    #[serde(default, alias = "createdAt", with = "crate::rfc3339::option")]
+    created_at: Option<OffsetDateTime>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1163,6 +1165,10 @@ struct BraintreeSubscriptionResponse {
     subscription: BraintreeSubscription,
 }
 
+// Braintree's `YYYY-MM-DD` billing-period dates (what chrono's `NaiveDate`
+// accepted).
+time::serde::format_description!(braintree_date, Date, "[year]-[month]-[day]");
+
 #[derive(Debug, Deserialize)]
 struct BraintreeSubscription {
     id: String,
@@ -1171,12 +1177,20 @@ struct BraintreeSubscription {
     plan_id: Option<String>,
     #[serde(default)]
     quantity: Option<u32>,
-    #[serde(default, alias = "billingPeriodStartDate")]
-    billing_period_start_date: Option<chrono::NaiveDate>,
-    #[serde(default, alias = "billingPeriodEndDate")]
-    billing_period_end_date: Option<chrono::NaiveDate>,
-    #[serde(default, alias = "createdAt")]
-    created_at: Option<chrono::DateTime<Utc>>,
+    #[serde(
+        default,
+        alias = "billingPeriodStartDate",
+        with = "braintree_date::option"
+    )]
+    billing_period_start_date: Option<time::Date>,
+    #[serde(
+        default,
+        alias = "billingPeriodEndDate",
+        with = "braintree_date::option"
+    )]
+    billing_period_end_date: Option<time::Date>,
+    #[serde(default, alias = "createdAt", with = "crate::rfc3339::option")]
+    created_at: Option<OffsetDateTime>,
     /// Braintree's flag for a subscription with no fixed end.
     ///
     /// `Some(false)` means the subscription runs for a fixed number of billing
@@ -1204,12 +1218,11 @@ impl BraintreeSubscription {
             },
             current_period_start: self
                 .billing_period_start_date
-                .and_then(|d| d.and_hms_opt(0, 0, 0))
-                .map(|dt| dt.and_utc()),
+                .map(|d| d.midnight().assume_utc()),
             current_period_end: self
                 .billing_period_end_date
-                .and_then(|d| d.and_hms_opt(23, 59, 59))
-                .map(|dt| dt.and_utc()),
+                .and_then(|d| d.with_hms(23, 59, 59).ok())
+                .map(|dt| dt.assume_utc()),
             trial_end: None,
             // A subscription that does *not* never-expire will end when its
             // billing cycles run out — i.e. it is already set to stop at the
@@ -1227,7 +1240,7 @@ impl BraintreeSubscription {
 /// A decoded Braintree `<notification>` document.
 struct BraintreeNotification {
     kind: String,
-    timestamp: Option<chrono::DateTime<Utc>>,
+    timestamp: Option<OffsetDateTime>,
     subject: serde_json::Value,
 }
 
@@ -1296,8 +1309,7 @@ fn parse_notification_xml(xml: &[u8]) -> PaymentResult<BraintreeNotification> {
     let timestamp = root
         .get("timestamp")
         .and_then(|v| v.as_str())
-        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-        .map(|dt| dt.with_timezone(&Utc));
+        .and_then(|s| crate::rfc3339::parse(s).ok());
 
     let subject = root
         .get("subject")
@@ -1497,8 +1509,9 @@ mod tests {
         let event = provider().parse_webhook(&payload).expect("parses");
 
         assert_eq!(event.provider, "braintree");
-        // The real timestamp from the document, not Utc::now().
-        assert_eq!(event.created_at.to_rfc3339(), "2024-03-01T10:15:30+00:00");
+        // The real timestamp from the document, not "now".
+        assert_eq!(event.created_at.unix_timestamp(), 1_709_288_130);
+        assert_eq!(event.created_at.offset(), time::UtcOffset::UTC);
 
         let WebhookData::Generic(subject) = &event.data else {
             panic!("expected generic webhook data");

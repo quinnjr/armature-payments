@@ -9,11 +9,11 @@ use crate::{
 };
 use async_trait::async_trait;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use chrono::Utc;
 use reqwest::Client;
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use time::OffsetDateTime;
 
 /// PayPal provider
 pub struct PayPalProvider {
@@ -59,7 +59,7 @@ const MAX_WEBHOOK_BODY: usize = 256 * 1024;
 #[derive(Debug, Clone)]
 struct PayPalToken {
     token: String,
-    expires_at: chrono::DateTime<Utc>,
+    expires_at: OffsetDateTime,
 }
 
 impl PayPalProvider {
@@ -206,7 +206,10 @@ impl PayPalProvider {
         // network call.
         *self.access_token.write().await = Some(PayPalToken {
             token: token_response.access_token.clone(),
-            expires_at: Utc::now() + token_lifetime(token_response.expires_in),
+            expires_at: expiry_after(
+                OffsetDateTime::now_utc(),
+                token_lifetime(token_response.expires_in),
+            ),
         });
 
         Ok(token_response.access_token)
@@ -217,7 +220,7 @@ impl PayPalProvider {
         let token = self.access_token.read().await;
         token
             .as_ref()
-            .filter(|t| t.expires_at > Utc::now())
+            .filter(|t| t.expires_at > OffsetDateTime::now_utc())
             .map(|t| t.token.clone())
     }
 
@@ -244,8 +247,14 @@ impl PayPalProvider {
 /// short-lived token into an OAuth round-trip per request. Saturating and
 /// flooring at 30 seconds keeps a short token usable while still refreshing well
 /// before it dies.
-fn token_lifetime(expires_in: u64) -> chrono::Duration {
-    chrono::Duration::seconds(expires_in.saturating_sub(60).max(30) as i64)
+fn token_lifetime(expires_in: u64) -> std::time::Duration {
+    std::time::Duration::from_secs(expires_in.saturating_sub(60).max(30))
+}
+
+/// `now + lifetime`, saturating instead of panicking: `expires_in` comes from
+/// the gateway, and an absurd value (e.g. `u64::MAX`) overflowed the addition.
+fn expiry_after(now: OffsetDateTime, lifetime: std::time::Duration) -> OffsetDateTime {
+    now.saturating_add(time::Duration::try_from(lifetime).unwrap_or(time::Duration::MAX))
 }
 
 /// The amount PayPal reported, parsed exactly.
@@ -423,7 +432,7 @@ impl PaymentProvider for PayPalProvider {
             failure_reason: None,
             // Now genuinely sent to PayPal as purchase_units[0].custom_id.
             metadata: request.metadata,
-            created_at: Utc::now(),
+            created_at: OffsetDateTime::now_utc(),
             captured: order.status == "COMPLETED",
             refunded: false,
             disputed: false,
@@ -499,7 +508,7 @@ impl PaymentProvider for PayPalProvider {
             receipt_url: None,
             failure_reason: None,
             metadata: HashMap::new(),
-            created_at: Utc::now(),
+            created_at: OffsetDateTime::now_utc(),
             // Only a COMPLETED capture actually took the money; PENDING and
             // DECLINED were both reported as captured before.
             captured: status == ChargeStatus::Succeeded,
@@ -558,7 +567,7 @@ impl PaymentProvider for PayPalProvider {
                 _ => RefundStatus::Pending,
             },
             reason: request.reason,
-            created_at: Utc::now(),
+            created_at: OffsetDateTime::now_utc(),
         })
     }
 
@@ -891,7 +900,7 @@ impl PaymentProvider for PayPalProvider {
             // PayPal reports the real emission time as `create_time`; it was
             // simply never deserialized, so every event was stamped with the
             // moment it happened to be parsed.
-            created_at: event.create_time.unwrap_or_else(Utc::now),
+            created_at: event.create_time.unwrap_or_else(OffsetDateTime::now_utc),
             provider: "paypal".to_string(),
             // `livemode` is the field consumers gate real side effects on —
             // shipping goods, paying out, emailing a receipt. Hardcoding `true`
@@ -993,10 +1002,10 @@ struct PayPalSubscription {
     plan_id: Option<String>,
     #[serde(default)]
     quantity: Option<String>,
-    #[serde(default)]
-    create_time: Option<chrono::DateTime<Utc>>,
-    #[serde(default)]
-    status_update_time: Option<chrono::DateTime<Utc>>,
+    #[serde(default, with = "crate::rfc3339::option")]
+    create_time: Option<OffsetDateTime>,
+    #[serde(default, with = "crate::rfc3339::option")]
+    status_update_time: Option<OffsetDateTime>,
     #[serde(default)]
     billing_info: Option<PayPalBillingInfo>,
     #[serde(default)]
@@ -1005,16 +1014,16 @@ struct PayPalSubscription {
 
 #[derive(Debug, Deserialize)]
 struct PayPalBillingInfo {
-    #[serde(default)]
-    next_billing_time: Option<chrono::DateTime<Utc>>,
+    #[serde(default, with = "crate::rfc3339::option")]
+    next_billing_time: Option<OffsetDateTime>,
     #[serde(default)]
     last_payment: Option<PayPalLastPayment>,
 }
 
 #[derive(Debug, Deserialize)]
 struct PayPalLastPayment {
-    #[serde(default)]
-    time: Option<chrono::DateTime<Utc>>,
+    #[serde(default, with = "crate::rfc3339::option")]
+    time: Option<OffsetDateTime>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1075,8 +1084,8 @@ struct PayPalWebhookEvent {
     /// When PayPal emitted the event. Absent from older/partial payloads, in
     /// which case the parse time is the best available approximation — but it
     /// is read rather than fabricated whenever PayPal sends it.
-    #[serde(default)]
-    create_time: Option<chrono::DateTime<Utc>>,
+    #[serde(default, with = "crate::rfc3339::option")]
+    create_time: Option<OffsetDateTime>,
 }
 
 #[cfg(test)]
@@ -1159,14 +1168,15 @@ mod tests {
         let payload = br#"{"id":"WH-1","event_type":"PAYMENT.CAPTURE.COMPLETED",
             "create_time":"2024-03-01T10:15:30Z","resource":{"id":"cap_1"}}"#;
         let event = provider().parse_webhook(payload).unwrap();
-        assert_eq!(event.created_at.to_rfc3339(), "2024-03-01T10:15:30+00:00");
+        assert_eq!(event.created_at.unix_timestamp(), 1_709_288_130);
+        assert_eq!(event.created_at.offset(), time::UtcOffset::UTC);
     }
 
     #[test]
     fn webhook_without_create_time_falls_back_to_now() {
         let payload = br#"{"id":"WH-2","event_type":"PAYMENT.CAPTURE.COMPLETED",
             "resource":{"id":"cap_1"}}"#;
-        let before = Utc::now();
+        let before = OffsetDateTime::now_utc();
         let event = provider().parse_webhook(payload).unwrap();
         assert!(event.created_at >= before);
     }
@@ -1215,12 +1225,23 @@ mod tests {
         for expires_in in [0u64, 1, 30, 59, 60] {
             let lifetime = token_lifetime(expires_in);
             assert!(
-                lifetime > chrono::Duration::zero(),
+                lifetime > std::time::Duration::ZERO,
                 "expires_in={expires_in} yielded {lifetime:?}"
             );
         }
         // A normal lifetime still keeps the 60s safety margin.
-        assert_eq!(token_lifetime(3600), chrono::Duration::seconds(3540));
+        assert_eq!(token_lifetime(3600), std::time::Duration::from_secs(3540));
+    }
+
+    #[test]
+    fn an_absurd_token_lifetime_saturates_instead_of_panicking() {
+        let now = OffsetDateTime::now_utc();
+        let expiry = expiry_after(now, token_lifetime(u64::MAX));
+        assert!(expiry > now);
+        assert_eq!(
+            expiry_after(now, token_lifetime(3600)),
+            now + std::time::Duration::from_secs(3540)
+        );
     }
 
     #[test]

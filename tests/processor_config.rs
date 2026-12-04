@@ -11,10 +11,10 @@ use armature_payments::{
     RefundStatus, Subscription, UpdateCustomerRequest, WebhookEvent, WebhookHeaders,
 };
 use async_trait::async_trait;
-use chrono::Utc;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
+use time::OffsetDateTime;
 
 /// A provider that fails a scripted number of times before succeeding, and
 /// records the idempotency key it saw on each attempt.
@@ -84,7 +84,7 @@ fn stub_charge() -> Charge {
         receipt_url: None,
         failure_reason: None,
         metadata: HashMap::new(),
-        created_at: Utc::now(),
+        created_at: OffsetDateTime::now_utc(),
         captured: true,
         refunded: false,
         disputed: false,
@@ -118,7 +118,7 @@ impl PaymentProvider for ScriptedProvider {
             amount: Money::usd(1000),
             status: RefundStatus::Succeeded,
             reason: None,
-            created_at: Utc::now(),
+            created_at: OffsetDateTime::now_utc(),
         })
     }
 
